@@ -1,0 +1,13 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #060b1d;
+}
+
+canvas {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+}

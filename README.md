@@ -1,0 +1,45 @@
+# Koch Snowstorm
+
+An endless zoom through a storm of [Koch snowflakes](https://en.wikipedia.org/wiki/Koch_snowflake), in the browser.
+
+**Live:** https://ukslim.github.io/koch-snowstorm/
+
+## What you'll see
+
+1. **A snowstorm.** Koch snowflakes at many sizes drift down and sway from side to side. Nearer (bigger) flakes fall faster and look brighter.
+2. **One flake.** The camera picks a flake and follows it down, zooming in until it fills the screen. The rest of the storm fades away.
+3. **The detail.** For about ten seconds the zoom keeps going into the flake's edge, which shows new detail at every scale.
+4. **Another storm.** The zoom drifts into the empty space in one of the edge's notches. A tiny new storm is waiting there. It grows until it fills the screen, and the whole cycle starts again, forever.
+
+Every flake is drawn down to the resolution of your display, however far the camera has zoomed.
+
+## Running it
+
+Requires Node.js (CI uses Node 24).
+
+```sh
+npm install
+npm run dev       # dev server
+npm run build     # type check and production build into dist/
+npm run preview   # serve the production build
+```
+
+Add `?speed=N` to the URL to run the clock N times faster, e.g. `http://localhost:5173/?speed=6`.
+
+## How it works
+
+It's plain TypeScript and Canvas 2D, with no framework and no runtime dependencies.
+
+- **Rendering to the pixel.** Each flake's three corners are placed on screen. The Koch construction then runs in screen space until each segment is one device pixel long. A sub-curve that falls entirely off-screen is replaced by a straight line, so the work stays bounded at any zoom depth.
+- **Precision.** Deep in the zoom, coordinates are measured from the flake being followed, and that reference is rebuilt every cycle. Very large outlines are cut down to the screen (in double precision) before they're drawn. Together these mean the zoom never runs out of floating-point precision.
+- **The handoff.** The target point is placed just outside the curve, in a notch a few levels down the fractal. Its exact distance from the curve is calculated, and the zoom stops once the whole screen fits inside that clear space. The next storm is placed so that, at that moment, it lines up exactly with the screen, so it takes over with no visible jump.
+
+The source is in `src/`. `director.ts` holds the cycle and camera, `koch.ts` the geometry, `storm.ts` the snowfall, `render.ts` the drawing and `sim.ts` the coordinate maps.
+
+## Deployment
+
+Every push to `master` is built and published to GitHub Pages by `.github/workflows/pages.yml`.
+
+## License
+
+Released into the public domain under [the Unlicense](UNLICENSE).
