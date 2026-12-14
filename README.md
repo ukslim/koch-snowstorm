@@ -2,7 +2,7 @@
 
 An endless zoom through a storm of [Koch snowflakes](https://en.wikipedia.org/wiki/Koch_snowflake), in the browser.
 
-**Live:** https://ukslim.github.io/koch-snowstorm/
+**Live:** http://john.hartnup.uk/koch-snowstorm/
 
 ## What you'll see
 
