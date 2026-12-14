@@ -9,7 +9,7 @@ An endless zoom through a storm of [Koch snowflakes](https://en.wikipedia.org/wi
 1. **A snowstorm.** Koch snowflakes at many sizes drift down and sway from side to side. Nearer (bigger) flakes fall faster and look brighter. Distant snow keeps falling in the background through every phase below.
 2. **One flake.** The camera picks a flake and follows it down, zooming in until it fills the screen. The rest of the storm fades away.
 3. **The detail.** For about ten seconds the zoom keeps going into the flake's edge, which shows new detail at every scale.
-4. **Another storm.** The zoom drifts into the empty space in one of the edge's notches. A tiny new storm is waiting there. It grows until it fills the screen, and the whole cycle starts again, forever.
+4. **Another storm.** A few specks of distant snow appear in the gaps around the flake, then more and more. The zoom drifts into the empty space in one of the edge's notches, the snow thickens into a full storm, and the whole cycle starts again, forever.
 
 Every flake is drawn down to the resolution of your display, however far the camera has zoomed.
 
@@ -48,6 +48,7 @@ It's plain TypeScript and Canvas 2D, with no framework and no runtime dependenci
 - **Rendering to the pixel.** Each flake's three corners are placed on screen. The Koch construction then runs in screen space until each segment is one device pixel long. A sub-curve that falls entirely off-screen is replaced by a straight line, so the work stays bounded at any zoom depth.
 - **Precision.** Deep in the zoom, coordinates are measured from the flake being followed, and that reference is rebuilt every cycle. Very large outlines are cut down to the screen (in double precision) before they're drawn. Together these mean the zoom never runs out of floating-point precision.
 - **The handoff.** The target point is placed just outside the curve, in a notch a few levels down the fractal. Its exact distance from the curve is calculated, and the zoom stops once the whole screen fits inside that clear space. The next storm is placed so that, at that moment, it lines up exactly with the screen, so it takes over with no visible jump.
+- **An endless storm.** Nearer snow wraps around a loop. One third of the flakes wrap at exactly the screen size, the rest on two larger loops whose sizes don't line up with it. Each loop tiles the plane seamlessly. While zooming in, the next storm is drawn across the whole view, with every tile copy showing its own random subset of flakes. That share grows as the camera closes in, so the snow thickens gradually from a few specks to the full storm. It shows through every gap in the big flake, as if the whole background were a storm all along.
 
 The source is in `src/`. `director.ts` holds the cycle and camera, `koch.ts` the geometry, `storm.ts` the snowfall, `render.ts` the drawing and `sim.ts` the coordinate maps.
 

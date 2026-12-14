@@ -31,6 +31,8 @@ const HERO_FILL = 0.44; // hero circumradius / min(W, H) after approach
 const NOTCH_OFFSET = 0.22; // Q distance from notch vertex, in units of the notch's sub-segment
 const END_CLEAR = 0.7;
 const MORPH_TIME = 2.5;
+const APPEAR_FADE = 0.5; // each incoming flake copy fades in over this much ln(share)
+const APPEAR_FULL = 1.7; // > e^APPEAR_FADE, so every copy is fully visible on arrival
 const MORPH_STEPS = 24; // in-between shapes, each with pre-built sprites // final view half-diagonal / clearance of Q from the curve
 
 const smoothstep = (e0: number, e1: number, x: number) => {
@@ -211,14 +213,13 @@ export class Director {
       spin,
       T,
       camEnd: pinned(sEnd, thEnd, qx, qy, W / 2, H / 2),
-      next: new Storm(W, H, this.r.dpr, 'near', nextShape, 1.25 * halfDiag),
+      next: new Storm(W, H, this.r.dpr, 'near', nextShape),
     };
     this.go('zoom');
   }
 
   private rebase(): void {
     this.storm = this.zoom!.next;
-    this.storm.settle();
     this.background.shape = this.storm.shape; // distant snow turns over to the new shape as it recycles
     this.zoom = null;
     this.hero = null;
@@ -268,7 +269,7 @@ export class Director {
     const storm = this.storm;
 
     if (this.phase === 'storm') {
-      for (const f of storm.flakes) r.flake(storm.placement(f), f.alpha, f.shape);
+      for (const f of storm.flakes) storm.forEachCopy(f, (p) => r.flake(p, f.alpha, f.shape));
       return;
     }
 
@@ -279,38 +280,108 @@ export class Director {
       const u = this.phaseTime / APPROACH_TIME;
       const worldToScreen = compose(cam, invert(storm.placement(hero)));
       const fade = 1 - smoothstep(0, 0.75, u);
-      for (const f of storm.flakes) {
-        if (f === hero) continue;
-        r.flake(compose(worldToScreen, storm.placement(f)), f.alpha * fade, f.shape);
+      if (fade > 0) {
+        for (const f of storm.flakes) {
+          if (f === hero) continue;
+          storm.forEachCopy(f, (p) => r.flake(compose(worldToScreen, p), f.alpha * fade, f.shape));
+        }
       }
     }
+
+    // The incoming storm fills the whole view, behind the hero: it shows through
+    // every dark gap, as if the whole background were a storm we're zooming into.
+    if (this.phase === 'zoom') this.drawNextStorm();
 
     let heroAlpha = 1;
     if (this.phase === 'approach') heroAlpha = hero.alpha + (1 - hero.alpha) * easeInOut(this.phaseTime / APPROACH_TIME);
     r.flake(cam, heroAlpha, hero.shape, true);
-
-    if (this.phase === 'zoom') this.drawNextStorm();
   }
 
-  /** The next storm, seen through cam ∘ camEnd^-1 (== identity at the end of the zoom). */
+  /**
+   * The next storm, seen through m = cam ∘ camEnd^-1 (scale k, == identity at
+   * the end of the zoom), across the whole view: every tile copy of every torus.
+   *
+   * Each (copy, flake) pair has its own random threshold, and the share of
+   * pairs shown grows like k^2 * v(k). So the number of flakes on screen rises
+   * smoothly from none to the full storm, never exceeds it, and neighbouring
+   * copies show different flakes, so no lattice is visible. At the end every
+   * pair is fully visible, which is exactly the storm drawn directly.
+   */
   private drawNextStorm(): void {
     const z = this.zoom!;
-    const r = this.r;
+    const st = z.next;
     const m = compose(this.cam!, invert(z.camEnd));
-    const k = Math.hypot(m.a, m.b); // < 1 until arrival
-    const appear = smoothstep(Math.log(1 / 80), Math.log(1 / 5), Math.log(k));
-    if (appear <= 0) return;
-    const cx = r.W / 2;
-    const cy = r.H / 2;
-    // Soft circular edge so the incoming storm doesn't show as a rectangle.
-    const halfDiag = Math.hypot(r.W, r.H) / 2;
-    const radius = 1.2 * halfDiag; // inside the 1.25 * halfDiag field
-    for (const f of z.next.flakes) {
-      const p = z.next.placement(f);
-      const d = Math.hypot(p.tx - cx, p.ty - cy) / radius;
-      const mask = 1 - smoothstep(0.84, 1, d); // full strength out to the corners
-      r.flake(compose(m, p), f.alpha * appear * mask, f.shape);
+    const k = Math.hypot(m.a, m.b);
+    const v = smoothstep(Math.log(1 / 40), 0, Math.log(k)); // on-screen count, relative to the full storm
+    const rho = APPEAR_FULL * v * k * k; // share of pairs (at least partly) shown
+    if (rho <= 0) return;
+    const lnRho = Math.log(rho);
+
+    // The screen's bounding box in the storm's world, plus how far a flake reaches.
+    const inv = invert(m);
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (const [sx, sy] of [[0, 0], [this.r.W, 0], [0, this.r.H], [this.r.W, this.r.H]]) {
+      xs.push(inv.a * sx - inv.b * sy + inv.tx);
+      ys.push(inv.b * sx + inv.a * sy + inv.ty);
     }
+    const x0 = Math.min(...xs) - st.reach;
+    const x1 = Math.max(...xs) + st.reach;
+    const y0 = Math.min(...ys) - st.reach;
+    const y1 = Math.max(...ys) + st.reach;
+
+    st.periods.forEach(([pw, ph], i) => {
+      const sorted = st.byU[i];
+      for (let cx = Math.floor(x0 / pw); cx <= Math.floor(x1 / pw); cx++) {
+        for (let cy = Math.floor(y0 / ph); cy <= Math.floor(y1 / ph); cy++) {
+          const o = cellHash(i, cx, cy);
+          // Pair threshold x = frac(u + o); shown while x < rho, i.e. u in [1 - o, 1 - o + rho) mod 1.
+          forEachInRange(sorted, (1 - o) % 1, Math.min(1, rho), (f) => {
+            const x = (f.u + o) % 1;
+            const a = smoothstep(0, APPEAR_FADE, lnRho - Math.log(Math.max(x, 1e-12)));
+            const p = st.placement(f);
+            p.tx += cx * pw;
+            p.ty += cy * ph;
+            this.r.flake(compose(m, p), f.alpha * a, f.shape);
+          });
+        }
+      }
+    });
+  }
+}
+
+/** A stable pseudo-random number in [0, 1) for tile copy (cx, cy) of torus i. */
+function cellHash(i: number, cx: number, cy: number): number {
+  let h = Math.imul(cx, 0x27d4eb2d) ^ Math.imul(cy, 0x165667b1) ^ Math.imul(i + 1, 0x9e3779b9);
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+/** Call fn for flakes (sorted by u) with u in [start, start + len), wrapping at 1. */
+function forEachInRange(sorted: Flake[], start: number, len: number, fn: (f: Flake) => void): void {
+  const lowerBound = (u: number) => {
+    let lo = 0;
+    let hi = sorted.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (sorted[mid].u < u) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const run = (a: number, b: number) => {
+    for (let j = lowerBound(a); j < sorted.length && sorted[j].u < b; j++) fn(sorted[j]);
+  };
+  if (len >= 1) return sorted.forEach(fn);
+  const end = start + len;
+  if (end <= 1) run(start, end);
+  else {
+    run(start, 1);
+    run(0, end - 1);
   }
 }
 

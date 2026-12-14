@@ -77,6 +77,8 @@ export class Renderer {
     this.caches.clear(); // sizes and stroke widths depend on W, H and dpr
   }
 
+
+
   private cache(shape: Shape): ShapeCache {
     let c = this.caches.get(shape);
     if (c) {

@@ -51,7 +51,11 @@ The live path works like this. The three base vertices are mapped to screen spac
 - The *far* layer is one persistent `Director.background` storm. It's drawn in screen space in every phase and never zoomed (it's effectively at infinity), so it carries the snowfall through the approach, hold and zoom unchanged.
 - The *near* layer is `Director.storm`, which the camera zooms. The incoming storm is near-only, so at the handoff, near + far is a normal full storm.
 
-Each `Storm` has its own clock `t`. Flake depth `z` drives size, fall speed, drift and alpha (parallax). The incoming storm is created with a larger square `halfExtent` field, and flakes wrap within it, so it stays evenly filled and shows as a soft-edged disc, not a rectangle. Its edges sit outside the fade-in mask. At the handoff, `settle()` switches it to screen wrapping, and the surplus is dropped as it falls off the bottom until the count returns to `target`.
+Each `Storm` has its own clock `t`. Flake depth `z` drives size, fall speed, drift and alpha (parallax).
+
+The near layer lives on tori: each flake wraps in x and y on one of `PERIODS`. One period is exactly the screen; the others are larger and incommensurate with it. Near flakes must always be drawn through `Storm.forEachCopy`, which adds the wrap-around copies. The far layer is plain respawning snowfall.
+
+During `zoom`, `Director.drawNextStorm` draws the incoming storm across the whole view: every visible tile copy (cell) of every torus, through `cam ∘ camEnd⁻¹`. Each (cell, flake) pair is shown once `frac(u + cellHash) < rho`. Here `rho = APPEAR_FULL · v(k) · k²`, which keeps the on-screen count rising smoothly from zero to the full storm and never above it, and the per-cell hash means neighbouring copies differ, so no lattice shows. Flakes in each torus are kept sorted by `u` (`Storm.byU`), so a cell's shown flakes are a contiguous range found by binary search. The incoming storm is drawn *before* the hero, so the hero occludes it. On arrival every pair is fully visible (`APPEAR_FULL > e^APPEAR_FADE`) and the map is the identity, so the handoff is seamless.
 
 **Controls (`src/controls.ts`).** A DOM overlay. Clicks on the canvas toggle the panel, and key handling lives here too. It reads and writes `director.randomShapes` and shows `director.storm.shape`. The fullscreen button is hidden where the Fullscreen API is missing (iPhone), and a home-screen note is shown instead; `index.html` and `public/manifest.webmanifest` make the home-screen app run full screen.
 
