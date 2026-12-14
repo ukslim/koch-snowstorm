@@ -42,7 +42,10 @@ window.addEventListener('resize', () => {
 
 let last = performance.now();
 function tick(now: number): void {
-  const dt = Math.min(0.05, (now - last) / 1000) * speed;
+  // Advance by the real elapsed time, so a slow frame is skipped over rather than
+  // slowing the animation down. The cap only stops a huge jump after the tab has
+  // been in the background (animation frames pause there).
+  const dt = Math.min(0.25, (now - last) / 1000) * speed;
   last = now;
   director.frame(dt);
   requestAnimationFrame(tick);
