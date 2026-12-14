@@ -65,7 +65,8 @@ export class Director {
   phase: Phase = 'storm';
   phaseTime = 0;
   cycle = 0;
-  storm!: Storm;
+  storm!: Storm; // near layer: zoomed with the camera
+  background!: Storm; // far layer: screen space, never zoomed, runs through every phase
   hero: Flake | null = null;
   cam: Sim | null = null;
   zoom: ZoomPlan | null = null;
@@ -80,7 +81,8 @@ export class Director {
   }
 
   reset(): void {
-    this.storm = new Storm(this.r.W, this.r.H, this.r.dpr);
+    this.storm = new Storm(this.r.W, this.r.H, this.r.dpr, 'near');
+    this.background = new Storm(this.r.W, this.r.H, this.r.dpr, 'far');
     this.phase = 'storm';
     this.phaseTime = 0;
     this.hero = null;
@@ -96,6 +98,7 @@ export class Director {
   frame(dt: number): void {
     this.phaseTime += dt;
     this.storm.update(dt);
+    this.background.update(dt);
     this.zoom?.next.update(dt);
     switch (this.phase) {
       case 'storm':
@@ -149,13 +152,14 @@ export class Director {
       spin,
       T,
       camEnd: pinned(sEnd, thEnd, qx, qy, W / 2, H / 2),
-      next: new Storm(W, H, this.r.dpr, 1.25 * halfDiag),
+      next: new Storm(W, H, this.r.dpr, 'near', 1.25 * halfDiag),
     };
     this.go('zoom');
   }
 
   private rebase(): void {
     this.storm = this.zoom!.next;
+    this.storm.settle();
     this.zoom = null;
     this.hero = null;
     this.cam = null;
@@ -198,6 +202,9 @@ export class Director {
   private draw(): void {
     const r = this.r;
     r.background();
+    // Distant snow is effectively at infinity: it doesn't grow as the camera
+    // dives, so it keeps falling, unchanged, behind everything in every phase.
+    for (const f of this.background.flakes) r.flake(this.background.placement(f), f.alpha);
     const storm = this.storm;
 
     if (this.phase === 'storm') {

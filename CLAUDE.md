@@ -16,13 +16,20 @@ Pushes to `master` deploy to GitHub Pages (https://john.hartnup.uk/koch-snowstor
 
 There are no tests and no linter. Check behaviour visually in the browser (Chrome MCP):
 - `?speed=N` speeds up the clock, e.g. `http://localhost:5173/?speed=6` to watch whole cycles quickly.
+- `?dpr=N` overrides the pixel ratio (default `min(2, devicePixelRatio)`); `?dpr=3` simulates a phone when profiling.
+- Profile by wrapping `snow.frame` (and `snow.r.flake`) with `performance.now()` and bucketing by `snow.phase`. To include the GPU raster cost of a draw, call `ctx.getImageData(0,0,1,1)` to force a flush.
 - `window.snow` is the `Director`. Read `snow.phase`, `snow.phaseTime`, `snow.cycle`, `snow.zoom.T` to time screenshots to a particular moment in the cycle (e.g. await `snow.phase === 'zoom' && snow.phaseTime > snow.zoom.T - 3`).
 
 ## Architecture
 
 **Similarity maps everywhere (`src/sim.ts`).** Every coordinate mapping is an orientation-preserving similarity `z → A·z + T` (complex form). There are three frames: flake-local (flake centred at the origin, base vertices on the unit circle), storm world (screen-sized device pixels), and screen. A flake is drawn by passing its single local→screen `Sim` to `Renderer.flake`.
 
-**Rendering (`src/koch.ts`, `src/render.ts`).** The three base vertices are mapped to screen space first, then the Koch recursion runs *in screen space* (similarities commute with the construction). Recursion stops at 1 device pixel and replaces any sub-curve whose bounding circle (diameter = segment) misses the viewport with its chord. That is invisible because the chord lies inside the same circle, and it keeps vertex counts bounded at any zoom depth. When a flake is much larger than the screen, the polygon is clipped to the viewport in float64 (Sutherland–Hodgman) before reaching the canvas, because canvas paths are float32 internally. The bump direction `(dy, -dx)` is outward only because of the vertex order in `LOCAL_VERTS`.
+**Rendering (`src/koch.ts`, `src/render.ts`).** Three paths, chosen per flake in `Renderer.flake`, all keyed by √2 size buckets (`bucket()`), always taking the next size up so nothing is shrunk by more than √2:
+- *Sprites:* non-hero flakes up to 512 device px are stamped from pre-rendered bitmaps with `setTransform` + `drawImage`. This is what makes the storms cheap.
+- *Cached `Path2D`:* the hero while it's at most 0.6·min(W,H). It's the same unit flake every cycle, so the paths are shared across cycles and warmed in idle callbacks. Cached paths are drawn whole, so they must not be used once the flake is much bigger than the screen.
+- *Live path:* everything else, mainly the deep zoom.
+
+The live path works like this. The three base vertices are mapped to screen space first, then the Koch recursion runs *in screen space* (similarities commute with the construction). Recursion stops at 1 device pixel and replaces any sub-curve whose bounding circle (diameter = segment) misses the viewport with its chord. That is invisible because the chord lies inside the same circle, and it keeps vertex counts bounded at any zoom depth. When a flake is much larger than the screen, the polygon is clipped to the viewport in float64 (Sutherland–Hodgman) before reaching the canvas, because canvas paths are float32 internally. The bump direction `(dy, -dx)` is outward only because of the vertex order in `LOCAL_VERTS`.
 
 **The cycle (`src/director.ts`).** A phase machine: `storm → approach → hold → zoom → (rebase) → storm`.
 - `storm`: the camera is the identity (`cam === null`); storm world == screen.
@@ -31,6 +38,10 @@ There are no tests and no linter. Check behaviour visually in the browser (Chrom
 - Because the hero's local frame is rebuilt every cycle, float64 precision never runs out. Don't accumulate camera state across cycles.
 - Zoom speed in log-scale follows a trapezoidal velocity profile; rotation decays to 0 so `camEnd`'s angle is known in advance. Anything that changes the camera path during `zoom` must keep `camEnd` consistent with it, or the new storm will jump at the handoff.
 
-**Storms (`src/storm.ts`).** Each `Storm` has its own clock `t`. Flake depth `z` drives size, fall speed, drift and alpha (parallax). The incoming storm is created with a larger square `halfExtent` field so it shows as a soft-edged disc, not a rectangle, while it is still small. The surplus flakes are dropped as they fall off the bottom until the count returns to `target`.
+**Storms (`src/storm.ts`).** Flakes are split by depth into two layers (`Z_SPLIT`):
+- The *far* layer is one persistent `Director.background` storm. It's drawn in screen space in every phase and never zoomed (it's effectively at infinity), so it carries the snowfall through the approach, hold and zoom unchanged.
+- The *near* layer is `Director.storm`, which the camera zooms. The incoming storm is near-only, so at the handoff, near + far is a normal full storm.
+
+Each `Storm` has its own clock `t`. Flake depth `z` drives size, fall speed, drift and alpha (parallax). The incoming storm is created with a larger square `halfExtent` field, and flakes wrap within it, so it stays evenly filled and shows as a soft-edged disc, not a rectangle. Its edges sit outside the fade-in mask. At the handoff, `settle()` switches it to screen wrapping, and the surplus is dropped as it falls off the bottom until the count returns to `target`.
 
 Resizing the window calls `director.reset()` and starts a fresh cycle, because the zoom plan depends on screen size.

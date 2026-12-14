@@ -6,7 +6,7 @@ An endless zoom through a storm of [Koch snowflakes](https://en.wikipedia.org/wi
 
 ## What you'll see
 
-1. **A snowstorm.** Koch snowflakes at many sizes drift down and sway from side to side. Nearer (bigger) flakes fall faster and look brighter.
+1. **A snowstorm.** Koch snowflakes at many sizes drift down and sway from side to side. Nearer (bigger) flakes fall faster and look brighter. Distant snow keeps falling in the background through every phase below.
 2. **One flake.** The camera picks a flake and follows it down, zooming in until it fills the screen. The rest of the storm fades away.
 3. **The detail.** For about ten seconds the zoom keeps going into the flake's edge, which shows new detail at every scale.
 4. **Another storm.** The zoom drifts into the empty space in one of the edge's notches. A tiny new storm is waiting there. It grows until it fills the screen, and the whole cycle starts again, forever.
@@ -24,12 +24,13 @@ npm run build     # type check and production build into dist/
 npm run preview   # serve the production build
 ```
 
-Add `?speed=N` to the URL to run the clock N times faster, e.g. `http://localhost:5173/?speed=6`.
+Add `?speed=N` to the URL to run the clock N times faster, e.g. `http://localhost:5173/?speed=6`. Pixel density is capped at 2× by default; add `?dpr=3` to force full density on a 3× screen.
 
 ## How it works
 
 It's plain TypeScript and Canvas 2D, with no framework and no runtime dependencies.
 
+- **Fast enough for phones.** Small flakes are stamped from pre-rendered bitmaps, at sizes √2 apart, so their detail still reaches the pixel. The followed flake is cached as a vector path while it fits on screen. Only the deep zoom traces the curve live.
 - **Rendering to the pixel.** Each flake's three corners are placed on screen. The Koch construction then runs in screen space until each segment is one device pixel long. A sub-curve that falls entirely off-screen is replaced by a straight line, so the work stays bounded at any zoom depth.
 - **Precision.** Deep in the zoom, coordinates are measured from the flake being followed, and that reference is rebuilt every cycle. Very large outlines are cut down to the screen (in double precision) before they're drawn. Together these mean the zoom never runs out of floating-point precision.
 - **The handoff.** The target point is placed just outside the curve, in a notch a few levels down the fractal. Its exact distance from the curve is calculated, and the zoom stops once the whole screen fits inside that clear space. The next storm is placed so that, at that moment, it lines up exactly with the screen, so it takes over with no visible jump.
