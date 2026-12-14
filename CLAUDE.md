@@ -12,7 +12,7 @@ A browser animation of an endless fractal-snowstorm zoom: a storm of Koch snowfl
 - `npm run build`: `tsc` type check (strict-ish: `noUnusedLocals`, `erasableSyntaxOnly`, so no constructor parameter properties or enums), then the production build
 - `npx tsc --noEmit`: type check only
 
-Pushes to `master` deploy to GitHub Pages (http://john.hartnup.uk/koch-snowstorm/) through `.github/workflows/pages.yml`. `vite.config.ts` sets `base: './'` because the site is served from a subpath, so keep asset URLs relative.
+Pushes to `master` deploy to GitHub Pages (https://john.hartnup.uk/koch-snowstorm/) through `.github/workflows/pages.yml`. `vite.config.ts` sets `base: './'` because the site is served from a subpath, so keep asset URLs relative.
 
 There are no tests and no linter. Check behaviour visually in the browser (Chrome MCP):
 - `?speed=N` speeds up the clock, e.g. `http://localhost:5173/?speed=6` to watch whole cycles quickly.
