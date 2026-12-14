@@ -1,3 +1,4 @@
+import type { Shape } from './koch';
 import type { Sim } from './sim';
 
 // A snowstorm lives in its own "world" frame, which is screen-sized (device
@@ -17,6 +18,7 @@ export interface Flake {
   rot0: number;
   alpha: number;
   noWrap: boolean; // set on the flake the camera is following
+  shape: Shape;
 }
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
@@ -37,6 +39,8 @@ export class Storm {
   private uMin: number;
   private uMax: number;
   private field: number | null = null; // half-size of the square field, while incoming
+  /** Shape given to newly spawned flakes; existing flakes keep theirs. */
+  shape: Shape;
 
   readonly W: number;
   readonly H: number;
@@ -49,7 +53,8 @@ export class Storm {
    * still small and stays evenly filled however long the zoom takes. `settle()`
    * then switches it to normal screen wrapping.
    */
-  constructor(W: number, H: number, dpr: number, layer: Layer, halfExtent?: number) {
+  constructor(W: number, H: number, dpr: number, layer: Layer, shape: Shape, halfExtent?: number) {
+    this.shape = shape;
     this.W = W;
     this.H = H;
     this.dpr = dpr;
@@ -89,6 +94,7 @@ export class Storm {
       rot0: rand(0, Math.PI * 2),
       alpha: 0.3 + 0.7 * z,
       noWrap: false,
+      shape: this.shape,
     };
   }
 

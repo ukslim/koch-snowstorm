@@ -1,0 +1,10 @@
+{
+  "name": "Koch Snowstorm",
+  "short_name": "Snowstorm",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "background_color": "#060b1d",
+  "theme_color": "#060b1d",
+  "icons": [{ "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

@@ -13,6 +13,20 @@ An endless zoom through a storm of [Koch snowflakes](https://en.wikipedia.org/wi
 
 Every flake is drawn down to the resolution of your display, however far the camera has zoomed.
 
+## Controls
+
+Tap or click anywhere to show or hide the control panel. With a keyboard:
+
+| Key | Action |
+|---|---|
+| Space or C | Show or hide the panel |
+| Esc | Close the panel |
+| F | Toggle fullscreen |
+| R | Toggle random shapes |
+
+- **Fullscreen** isn't available to web pages on iPhone. Instead, add the page to your home screen (Share, then Add to Home Screen); launched from there, it runs full screen.
+- **Random shapes:** each snowflake edge is built by lifting the middle part of every segment into a triangular bump. Classic Koch uses a 60° bump on the middle third. Toggling the switch morphs the snowflakes on screen to a random shape (or back to classic) over a couple of seconds. While it's on, each new storm also gets its own bump angle and width. Shapes are checked so the flake never touches itself, the notches stay open for the zoom to dive through, and the detail stays affordable to draw.
+
 ## Running it
 
 Requires Node.js (CI uses Node 24).

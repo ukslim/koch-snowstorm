@@ -1,4 +1,4 @@
-import { LOCAL_VERTS, PolyBuffer, clipToRect, emitSnowflake, type Rect } from './koch';
+import { LOCAL_VERTS, PolyBuffer, clipToRect, emitSnowflake, type Rect, type Shape } from './koch';
 import { applyX, applyY, scaleOf, type Sim } from './sim';
 
 // Subdivision stops at this segment length (device px). The live path uses a
@@ -12,6 +12,7 @@ const PATH_MIN_SEGMENT = 1.5;
 // outline every frame. Sprite radii are spaced by sqrt(2) and we always use the
 // next size up, so a sprite is never shrunk by more than sqrt(2) and its detail
 // still reaches the pixel. Anything bigger (and the hero) is drawn as a path.
+// All caches are per flake shape (see ShapeCache).
 const SPRITE_R0 = 2;
 const SPRITE_STEP = Math.SQRT2;
 const SPRITE_COUNT = 17; // largest radius = 2 * sqrt2^16 = 512 device px
@@ -31,6 +32,19 @@ interface Sprite {
   c: number; // centre offset
 }
 
+const idle: (cb: (deadline?: IdleDeadline) => void) => void =
+  'requestIdleCallback' in window ? (cb) => requestIdleCallback(cb, { timeout: 300 }) : (cb) => setTimeout(cb, 16);
+
+/** Everything cached for one flake shape. */
+class ShapeCache {
+  sprites: Array<Sprite | undefined> = [];
+  // The hero's outline as vector paths in its own frame, centred on the origin,
+  // one per size bucket; used whenever the hero is not much bigger than the screen.
+  heroPaths = new Map<number, Path2D>();
+}
+
+const MAX_CACHED_SHAPES = 40; // a morph's in-between steps, plus the current and next storms
+
 export class Renderer {
   W = 0;
   H = 0;
@@ -38,12 +52,7 @@ export class Renderer {
   private view: Rect = { x0: 0, y0: 0, x1: 0, y1: 0 };
   private clip: Rect = { x0: 0, y0: 0, x1: 0, y1: 0 };
   private bg!: CanvasGradient;
-  private sprites: Sprite[] = [];
-  // The hero's outline as vector paths in its own frame, centred on the origin,
-  // one per size bucket. Every hero is the same shape, so these are shared by all
-  // cycles; used whenever the hero is not much bigger than the screen.
-  private heroPaths = new Map<number, Path2D>();
-  private warmGen = 0;
+  private caches = new Map<Shape, ShapeCache>(); // insertion order = recency
 
   readonly ctx: CanvasRenderingContext2D;
   dpr: number;
@@ -65,9 +74,19 @@ export class Renderer {
     g.addColorStop(0.6, '#0f1d3d');
     g.addColorStop(1, '#1b2d55');
     this.bg = g;
-    this.buildSprites();
-    this.heroPaths.clear();
-    this.warmHeroPaths();
+    this.caches.clear(); // sizes and stroke widths depend on W, H and dpr
+  }
+
+  private cache(shape: Shape): ShapeCache {
+    let c = this.caches.get(shape);
+    if (c) {
+      this.caches.delete(shape); // refresh recency
+    } else {
+      c = new ShapeCache();
+      if (this.caches.size >= MAX_CACHED_SHAPES) this.caches.delete(this.caches.keys().next().value!);
+    }
+    this.caches.set(shape, c);
+    return c;
   }
 
   /**
@@ -79,47 +98,34 @@ export class Renderer {
     return 0.6 * Math.min(this.W, this.H);
   }
 
-  private heroPath(k: number): Path2D {
-    let path = this.heroPaths.get(k);
+  private heroPath(shape: Shape, k: number): Path2D {
+    const cache = this.cache(shape);
+    let path = cache.heroPaths.get(k);
     if (!path) {
       const r = bucketRadius(k);
       const verts = LOCAL_VERTS.map(([x, y]) => [r * x, r * y] as const);
-      emitSnowflake(this.buf, verts, PATH_MIN_SEGMENT, { x0: -2 * r, y0: -2 * r, x1: 2 * r, y1: 2 * r });
+      emitSnowflake(this.buf, verts, PATH_MIN_SEGMENT, { x0: -2 * r, y0: -2 * r, x1: 2 * r, y1: 2 * r }, shape);
       path = new Path2D();
       const d = this.buf.data;
       path.moveTo(d[0], d[1]);
       for (let i = 2; i < this.buf.n; i += 2) path.lineTo(d[i], d[i + 1]);
       path.closePath();
-      this.heroPaths.set(k, path);
+      cache.heroPaths.set(k, path);
     }
     return path;
   }
 
-  /** Build the hero paths in idle time, one per callback, so the first approach doesn't stall. */
-  private warmHeroPaths(): void {
-    const gen = ++this.warmGen;
-    const idle: (cb: () => void) => void =
-      'requestIdleCallback' in window ? (cb) => requestIdleCallback(cb, { timeout: 500 }) : (cb) => setTimeout(cb, 50);
-    let k = bucket(8 * this.dpr);
-    const last = bucket(this.heroPathMaxRadius());
-    const step = () => {
-      if (gen !== this.warmGen || k > last) return;
-      this.heroPath(k++);
-      idle(step);
-    };
-    idle(step);
-  }
-
-  private buildSprites(): void {
-    this.sprites = [];
-    for (let k = 0; k < SPRITE_COUNT; k++) {
+  private sprite(shape: Shape, k: number): Sprite {
+    const cache = this.cache(shape);
+    let sp = cache.sprites[k];
+    if (!sp) {
       const r = bucketRadius(k);
-      const c = Math.ceil(r + 2 + this.dpr);
+      const c = Math.ceil(r * shape.extent + 2 + this.dpr);
       const canvas = document.createElement('canvas');
       canvas.width = canvas.height = 2 * c;
       const sctx = canvas.getContext('2d')!;
       const verts = LOCAL_VERTS.map(([x, y]) => [c + r * x, c + r * y] as const);
-      emitSnowflake(this.buf, verts, SPRITE_MIN_SEGMENT, { x0: -1, y0: -1, x1: 2 * c + 1, y1: 2 * c + 1 });
+      emitSnowflake(this.buf, verts, SPRITE_MIN_SEGMENT, { x0: -1, y0: -1, x1: 2 * c + 1, y1: 2 * c + 1 }, shape);
       this.tracePath(sctx, this.buf);
       sctx.fillStyle = FLAKE_FILL;
       sctx.fill();
@@ -129,8 +135,41 @@ export class Renderer {
         sctx.strokeStyle = FLAKE_EDGE;
         sctx.stroke();
       }
-      this.sprites.push({ canvas, r, c });
+      sp = { canvas, r, c };
+      cache.sprites[k] = sp;
     }
+    return sp;
+  }
+
+  /**
+   * Build shapes' storm sprites (and, unless `spritesOnly`, hero paths) in idle
+   * time, smallest first, a few milliseconds per callback, so introducing a
+   * shape never stalls a frame. `done` runs once everything is built.
+   */
+  warm(shapes: Shape | Shape[], opts: { spritesOnly?: boolean; done?: () => void } = {}): void {
+    const list = Array.isArray(shapes) ? shapes : [shapes];
+    const jobs: Array<() => void> = [];
+    for (const shape of list) {
+      for (let k = 0; k <= bucket(60 * this.dpr); k++) jobs.push(() => this.sprite(shape, k));
+      if (!opts.spritesOnly) {
+        for (let k = bucket(8 * this.dpr); k <= bucket(this.heroPathMaxRadius()); k++) jobs.push(() => this.heroPath(shape, k));
+      }
+    }
+    const { W, H, dpr } = this;
+    const step = (deadline?: IdleDeadline) => {
+      if (W !== this.W || H !== this.H || dpr !== this.dpr) return; // resized: caches were dropped
+      const until = performance.now() + Math.max(4, deadline?.timeRemaining() ?? 0);
+      do jobs.shift()?.();
+      while (jobs.length && performance.now() < until);
+      if (jobs.length) idle(step);
+      else opts.done?.();
+    };
+    idle(step);
+  }
+
+  /** Forget a shape's caches (e.g. a finished morph's in-between steps). */
+  drop(shape: Shape): void {
+    this.caches.delete(shape);
   }
 
   private tracePath(ctx: CanvasRenderingContext2D, poly: PolyBuffer): void {
@@ -150,12 +189,13 @@ export class Renderer {
   }
 
   /** Draw a flake given its local->screen map. */
-  flake(m: Sim, alpha: number, hero = false): void {
+  flake(m: Sim, alpha: number, shape: Shape, hero = false): void {
     if (alpha <= 0.003) return;
     const r = scaleOf(m);
     const { ctx, W, H } = this;
     // Whole-flake cull on its circumcircle.
-    if (m.tx + r < 0 || m.tx - r > W || m.ty + r < 0 || m.ty - r > H) return;
+    const e = r * shape.extent;
+    if (m.tx + e < 0 || m.tx - e > W || m.ty + e < 0 || m.ty - e > H) return;
     if (r < 0.15) return;
 
     ctx.globalAlpha = alpha;
@@ -168,9 +208,9 @@ export class Renderer {
       return;
     }
 
-    if (hero && r <= this.heroPathMaxRadius()) {
+    if (hero && !shape.transient && r <= this.heroPathMaxRadius()) {
       const k = bucket(r);
-      const path = this.heroPath(k);
+      const path = this.heroPath(shape, k);
       const inv = 1 / bucketRadius(k);
       ctx.setTransform(m.a * inv, m.b * inv, -m.b * inv, m.a * inv, m.tx, m.ty);
       ctx.fillStyle = HERO_FILL;
@@ -186,7 +226,7 @@ export class Renderer {
     if (!hero) {
       const k = bucket(r);
       if (k < SPRITE_COUNT) {
-        const sp = this.sprites[k];
+        const sp = this.sprite(shape, k);
         const inv = 1 / sp.r;
         ctx.setTransform(m.a * inv, m.b * inv, -m.b * inv, m.a * inv, m.tx, m.ty);
         ctx.drawImage(sp.canvas, -sp.c, -sp.c);
@@ -196,7 +236,7 @@ export class Renderer {
     }
 
     const verts = LOCAL_VERTS.map(([x, y]) => [applyX(m, x, y), applyY(m, x, y)] as const);
-    emitSnowflake(this.buf, verts, PATH_MIN_SEGMENT, this.view);
+    emitSnowflake(this.buf, verts, PATH_MIN_SEGMENT, this.view, shape);
     const poly = r > 2 * Math.max(W, H) ? clipToRect(this.buf, this.clip) : this.buf;
     if (poly.n < 6) return;
 

@@ -1,4 +1,4 @@
-import { baseEdges, children, distToFlake, type Seg } from './koch';
+import { CLASSIC, baseEdges, children, distToFlake, lerpShape, randomShape, type Seg, type Shape } from './koch';
 import type { Renderer } from './render';
 import { compose, invert, pinned, type Sim } from './sim';
 import { Storm, type Flake } from './storm';
@@ -29,7 +29,9 @@ const ZOOM_RAMP_IN = 0.1;
 const ZOOM_RAMP_OUT = 0.2;
 const HERO_FILL = 0.44; // hero circumradius / min(W, H) after approach
 const NOTCH_OFFSET = 0.22; // Q distance from notch vertex, in units of the notch's sub-segment
-const END_CLEAR = 0.7; // final view half-diagonal / clearance of Q from the curve
+const END_CLEAR = 0.7;
+const MORPH_TIME = 2.5;
+const MORPH_STEPS = 24; // in-between shapes, each with pre-built sprites // final view half-diagonal / clearance of Q from the curve
 
 const smoothstep = (e0: number, e1: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
@@ -70,6 +72,9 @@ export class Director {
   hero: Flake | null = null;
   cam: Sim | null = null;
   zoom: ZoomPlan | null = null;
+  /** When on, each new storm gets a random flake shape; otherwise classic Koch. */
+  randomShapes = false;
+  private morph: { steps: Shape[]; t: number; ready: boolean } | null = null;
   private approachS1 = 0;
   private holdTh0 = 0;
 
@@ -81,13 +86,63 @@ export class Director {
   }
 
   reset(): void {
-    this.storm = new Storm(this.r.W, this.r.H, this.r.dpr, 'near');
-    this.background = new Storm(this.r.W, this.r.H, this.r.dpr, 'far');
+    const shape = this.nextShape();
+    this.r.warm(shape);
+    this.storm = new Storm(this.r.W, this.r.H, this.r.dpr, 'near', shape);
+    this.background = new Storm(this.r.W, this.r.H, this.r.dpr, 'far', shape);
     this.phase = 'storm';
     this.phaseTime = 0;
     this.hero = null;
     this.cam = null;
     this.zoom = null;
+    this.morph = null;
+  }
+
+  /**
+   * Turn random shapes on or off, and morph what's on screen to a new random
+   * shape (or back to classic) right away, rather than waiting for the next storm.
+   */
+  setRandomShapes(on: boolean): void {
+    this.randomShapes = on;
+    const from = this.zoom ? this.zoom.next.shape : this.storm.shape;
+    const to = on ? randomShape() : CLASSIC;
+    const steps = [from];
+    for (let i = 1; i < MORPH_STEPS; i++) steps.push(lerpShape(from, to, i / MORPH_STEPS));
+    steps.push(to);
+    if (this.morph) for (const s of this.morph.steps) if (s.transient && s !== from) this.r.drop(s);
+    const morph = { steps, t: 0, ready: false };
+    this.morph = morph;
+    // Build every step's sprites first so the morph itself never stalls.
+    this.r.warm(steps.slice(1), { spritesOnly: true, done: () => (morph.ready = true) });
+  }
+
+  private stepMorph(dt: number): void {
+    const m = this.morph;
+    if (!m?.ready) return;
+    m.t += dt;
+    const u = Math.min(1, m.t / MORPH_TIME);
+    const shape = m.steps[Math.round(easeInOut(u) * (m.steps.length - 1))];
+    // Reshape whatever is on screen; spawns follow storm.shape. The hero keeps its
+    // shape during the zoom (the dive target was computed for it), and fading
+    // near flakes are left alone during the approach (they'd need big sprites).
+    const setAll = (st: Storm) => {
+      st.shape = shape;
+      for (const f of st.flakes) f.shape = shape;
+    };
+    setAll(this.background);
+    if (this.phase === 'storm') setAll(this.storm);
+    else this.storm.shape = shape;
+    if ((this.phase === 'approach' || this.phase === 'hold') && this.hero) this.hero.shape = shape;
+    if (this.zoom) setAll(this.zoom.next);
+    if (u >= 1) {
+      for (const s of m.steps) if (s.transient) this.r.drop(s);
+      this.r.warm(shape); // hero paths too, for the next approach
+      this.morph = null;
+    }
+  }
+
+  private nextShape(): Shape {
+    return this.randomShapes ? randomShape() : CLASSIC;
   }
 
   private go(p: Phase): void {
@@ -100,6 +155,7 @@ export class Director {
     this.storm.update(dt);
     this.background.update(dt);
     this.zoom?.next.update(dt);
+    this.stepMorph(dt);
     switch (this.phase) {
       case 'storm':
         if (this.phaseTime >= STORM_TIME) this.startApproach();
@@ -111,7 +167,7 @@ export class Director {
         }
         break;
       case 'hold':
-        if (this.phaseTime >= HOLD_TIME) this.startZoom();
+        if (this.phaseTime >= HOLD_TIME && !this.morph) this.startZoom(); // let a morph finish first
         break;
       case 'zoom':
         if (this.phaseTime >= this.zoom!.T) this.rebase();
@@ -123,15 +179,18 @@ export class Director {
 
   private startApproach(): void {
     this.hero = this.storm.pickHero();
-    this.approachS1 = HERO_FILL * Math.min(this.r.W, this.r.H);
+    this.approachS1 = (HERO_FILL * Math.min(this.r.W, this.r.H)) / this.hero.shape.extent;
     this.go('approach');
   }
 
   private startZoom(): void {
     const { W, H } = this.r;
     const cam = this.cam!;
-    const depth = 3 + Math.floor(Math.random() * 3);
-    const { qx, qy, clearance } = chooseNotch(depth);
+    // Dive to a notch on a sub-segment of about classic depth 3..5 (log-uniform).
+    const targetLen = Math.sqrt(3) / Math.pow(3, 3 + 2 * Math.random());
+    const { qx, qy, clearance } = chooseNotch(this.hero!.shape, targetLen);
+    const nextShape = this.nextShape();
+    this.r.warm(nextShape); // in idle time, well before the new storm is big enough to see
     const s0 = Math.hypot(cam.a, cam.b);
     const halfDiag = Math.hypot(W, H) / 2;
     const sEnd = halfDiag / (END_CLEAR * clearance);
@@ -152,7 +211,7 @@ export class Director {
       spin,
       T,
       camEnd: pinned(sEnd, thEnd, qx, qy, W / 2, H / 2),
-      next: new Storm(W, H, this.r.dpr, 'near', 1.25 * halfDiag),
+      next: new Storm(W, H, this.r.dpr, 'near', nextShape, 1.25 * halfDiag),
     };
     this.go('zoom');
   }
@@ -160,6 +219,7 @@ export class Director {
   private rebase(): void {
     this.storm = this.zoom!.next;
     this.storm.settle();
+    this.background.shape = this.storm.shape; // distant snow turns over to the new shape as it recycles
     this.zoom = null;
     this.hero = null;
     this.cam = null;
@@ -204,11 +264,11 @@ export class Director {
     r.background();
     // Distant snow is effectively at infinity: it doesn't grow as the camera
     // dives, so it keeps falling, unchanged, behind everything in every phase.
-    for (const f of this.background.flakes) r.flake(this.background.placement(f), f.alpha);
+    for (const f of this.background.flakes) r.flake(this.background.placement(f), f.alpha, f.shape);
     const storm = this.storm;
 
     if (this.phase === 'storm') {
-      for (const f of storm.flakes) r.flake(storm.placement(f), f.alpha);
+      for (const f of storm.flakes) r.flake(storm.placement(f), f.alpha, f.shape);
       return;
     }
 
@@ -221,13 +281,13 @@ export class Director {
       const fade = 1 - smoothstep(0, 0.75, u);
       for (const f of storm.flakes) {
         if (f === hero) continue;
-        r.flake(compose(worldToScreen, storm.placement(f)), f.alpha * fade);
+        r.flake(compose(worldToScreen, storm.placement(f)), f.alpha * fade, f.shape);
       }
     }
 
     let heroAlpha = 1;
     if (this.phase === 'approach') heroAlpha = hero.alpha + (1 - hero.alpha) * easeInOut(this.phaseTime / APPROACH_TIME);
-    r.flake(cam, heroAlpha, true);
+    r.flake(cam, heroAlpha, hero.shape, true);
 
     if (this.phase === 'zoom') this.drawNextStorm();
   }
@@ -249,38 +309,41 @@ export class Director {
       const p = z.next.placement(f);
       const d = Math.hypot(p.tx - cx, p.ty - cy) / radius;
       const mask = 1 - smoothstep(0.84, 1, d); // full strength out to the corners
-      r.flake(compose(m, p), f.alpha * appear * mask);
+      r.flake(compose(m, p), f.alpha * appear * mask, f.shape);
     }
   }
 }
 
 /**
- * Walk a random path `depth` levels down the Koch recursion and return a point
- * Q on the bisector of a notch there (just outside the curve), along with its
- * exact clearance from the whole flake. Best of a few tries.
+ * Walk a random path down the recursion until the segment is at most
+ * `targetLen` long, and return a point Q on the bisector of a notch there (just
+ * outside the curve), with its exact clearance from the whole flake. Best of a
+ * few tries.
  */
-function chooseNotch(depth: number): { qx: number; qy: number; clearance: number } {
+function chooseNotch(shape: Shape, targetLen: number): { qx: number; qy: number; clearance: number } {
   let best = { qx: 0, qy: 0, clearance: -1, score: -1 };
   for (let attempt = 0; attempt < 16; attempt++) {
     let s: Seg = baseEdges()[Math.floor(Math.random() * 3)];
-    for (let i = 0; i < depth; i++) s = children(s)[Math.floor(Math.random() * 4)];
+    while (Math.hypot(s[2] - s[0], s[3] - s[1]) > targetLen) s = children(s, shape)[Math.floor(Math.random() * 4)];
     const [ax, ay, bx, by] = s;
     const len = Math.hypot(bx - ax, by - ay);
-    const kids = children(s);
+    const kids = children(s, shape);
     // Notch at P1 (between A->P1 and P1->P2) or at P3 (between P2->P3 and P3->B).
     const atP1 = Math.random() < 0.5;
     const [nx, ny] = atP1 ? [kids[0][2], kids[0][3]] : [kids[2][2], kids[2][3]];
     const [ox, oy] = atP1 ? [ax, ay] : [bx, by];
     const [px, py] = [kids[1][2], kids[1][3]]; // P2, the bump's peak
-    const u1x = (ox - nx) / Math.hypot(ox - nx, oy - ny);
-    const u1y = (oy - ny) / Math.hypot(ox - nx, oy - ny);
-    const u2x = (px - nx) / Math.hypot(px - nx, py - ny);
-    const u2y = (py - ny) / Math.hypot(px - nx, py - ny);
+    const l1 = Math.hypot(ox - nx, oy - ny);
+    const l2 = Math.hypot(px - nx, py - ny);
+    const u1x = (ox - nx) / l1;
+    const u1y = (oy - ny) / l1;
+    const u2x = (px - nx) / l2;
+    const u2y = (py - ny) / l2;
     const bl = Math.hypot(u1x + u2x, u1y + u2y);
-    const off = (NOTCH_OFFSET * len) / 3;
+    const off = NOTCH_OFFSET * Math.min(l1, l2);
     const qx = nx + ((u1x + u2x) / bl) * off;
     const qy = ny + ((u1y + u2y) / bl) * off;
-    const clearance = distToFlake(qx, qy, len * 1e-3);
+    const clearance = distToFlake(qx, qy, len * 1e-3, shape);
     const score = clearance / len;
     if (score > best.score) best = { qx, qy, clearance, score };
     if (score > 0.035) break;

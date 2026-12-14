@@ -22,9 +22,18 @@ There are no tests and no linter. Check behaviour visually in the browser (Chrom
 
 ## Architecture
 
+**Shapes (`src/koch.ts`).** The flake is a generalised Koch curve: `Shape` holds the bump base `angle` and middle `width` (classic is 60° and ⅓), plus derived values:
+- `r1` and `h`, the subdivision ratios.
+- `rho`, the bounding radius of a segment's curve about its midpoint. Culling and `distToFlake` depend on it.
+- `dim`, the fractal dimension. Vertex counts scale with it, so it's capped.
+- `extent`, the furthest point of the flake from its centre. Sprite size, culling and hero framing depend on it.
+
+`randomShape()` only returns shapes that pass `isGood`: no self-intersection at depth 4, notches left open by the endpoint envelope cones, and dimension within limits. Each `Storm` has a `shape` for flakes it spawns, and every `Flake` carries its own, so the background layer can hold mixed shapes as it turns over. New storms get `Director.nextShape()` at zoom start. Toggling random shapes calls `Director.setRandomShapes()`, which morphs what's on screen through `MORPH_STEPS` in-between shapes (`lerpShape`, marked `transient`). All their sprites are warmed before the morph starts, so it never stalls. The hero keeps its shape during `zoom`, because the dive target was computed for it, and `hold` waits for a morph to finish before starting the zoom.
+
 **Similarity maps everywhere (`src/sim.ts`).** Every coordinate mapping is an orientation-preserving similarity `z → A·z + T` (complex form). There are three frames: flake-local (flake centred at the origin, base vertices on the unit circle), storm world (screen-sized device pixels), and screen. A flake is drawn by passing its single local→screen `Sim` to `Renderer.flake`.
 
 **Rendering (`src/koch.ts`, `src/render.ts`).** Three paths, chosen per flake in `Renderer.flake`, all keyed by √2 size buckets (`bucket()`), always taking the next size up so nothing is shrunk by more than √2:
+- Caches are per `Shape`, LRU-limited (`MAX_CACHED_SHAPES`), and filled in idle time by `Renderer.warm(shape)` when a shape is introduced.
 - *Sprites:* non-hero flakes up to 512 device px are stamped from pre-rendered bitmaps with `setTransform` + `drawImage`. This is what makes the storms cheap.
 - *Cached `Path2D`:* the hero while it's at most 0.6·min(W,H). It's the same unit flake every cycle, so the paths are shared across cycles and warmed in idle callbacks. Cached paths are drawn whole, so they must not be used once the flake is much bigger than the screen.
 - *Live path:* everything else, mainly the deep zoom.
@@ -44,4 +53,6 @@ The live path works like this. The three base vertices are mapped to screen spac
 
 Each `Storm` has its own clock `t`. Flake depth `z` drives size, fall speed, drift and alpha (parallax). The incoming storm is created with a larger square `halfExtent` field, and flakes wrap within it, so it stays evenly filled and shows as a soft-edged disc, not a rectangle. Its edges sit outside the fade-in mask. At the handoff, `settle()` switches it to screen wrapping, and the surplus is dropped as it falls off the bottom until the count returns to `target`.
 
-Resizing the window calls `director.reset()` and starts a fresh cycle, because the zoom plan depends on screen size.
+**Controls (`src/controls.ts`).** A DOM overlay. Clicks on the canvas toggle the panel, and key handling lives here too. It reads and writes `director.randomShapes` and shows `director.storm.shape`. The fullscreen button is hidden where the Fullscreen API is missing (iPhone), and a home-screen note is shown instead; `index.html` and `public/manifest.webmanifest` make the home-screen app run full screen.
+
+Resizing the window (including entering or leaving fullscreen) calls `director.reset()` and starts a fresh cycle, because the zoom plan depends on screen size.

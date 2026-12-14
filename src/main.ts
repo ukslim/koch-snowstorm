@@ -1,4 +1,5 @@
 import './style.css';
+import { setupControls } from './controls';
 import { Director } from './director';
 import { Renderer } from './render';
 
@@ -28,6 +29,7 @@ fit();
 
 const director = new Director(renderer);
 (window as unknown as { snow: Director }).snow = director;
+setupControls(director, canvas);
 
 let resizeTimer = 0;
 window.addEventListener('resize', () => {
